@@ -395,19 +395,32 @@ class PlainAnalyticsScraper {
       await this.authenticate(options.manualLogin);
       
       // Prepare date range
+      // FIXED DATE RANGE FOR DEBUGGING: 8/17/2025 to 8/23/2025
+      const debugStartDate = new Date('2025-08-17');
+      const debugEndDate = new Date('2025-08-23');
+      const dateRange: DateRange = { startDate: debugStartDate, endDate: debugEndDate };
+      
+      logger.info('🔧 Using fixed debug date range', { 
+        startDate: debugStartDate.toISOString().split('T')[0],
+        endDate: debugEndDate.toISOString().split('T')[0]
+      });
+      
+      // Original date range logic (commented out for debugging)
+      /*
       let dateRange: DateRange;
       if (options.startDate && options.endDate) {
         const startDate = DateUtils.parseDate(options.startDate);
         const endDate = DateUtils.parseDate(options.endDate);
         
         if (!startDate || !endDate) {
-          throw new Error('Invalid date format. Use YYYY-MM-DD format.');
+          throw new Error('Invalid date format. Use yyyy-MM-dd format.');
         }
         
         dateRange = { startDate, endDate };
       } else {
         dateRange = DateUtils.getLastNDays(options.days || config.dateRange.defaultDays);
       }
+      */
       
       console.log(`\n📅 Date Range: ${chalk.cyan(DateUtils.formatDate(dateRange.startDate))} to ${chalk.cyan(DateUtils.formatDate(dateRange.endDate))}`);
       
@@ -455,8 +468,8 @@ function setupCLI(): Command {
   program
     .option('-s, --source <type>', 'Data source to extract', 'both')
     .option('-d, --days <number>', 'Number of days to go back', parseInt)
-    .option('--start-date <date>', 'Start date (YYYY-MM-DD)')
-    .option('--end-date <date>', 'End date (YYYY-MM-DD)')
+    .option('--start-date <date>', 'Start date (yyyy-MM-dd)')
+    .option('--end-date <date>', 'End date (yyyy-MM-dd)')
     .option('--debug', 'Enable debug mode')
     .option('--manual-login', 'Use manual login for 2FA accounts')
     .option('--skip-database', 'Skip database upload (files only)')
@@ -485,8 +498,8 @@ function setupCLI(): Command {
     .command('priorities')
     .description('Extract only priorities data')
     .option('-d, --days <number>', 'Number of days to go back', parseInt)
-    .option('--start-date <date>', 'Start date (YYYY-MM-DD)')
-    .option('--end-date <date>', 'End date (YYYY-MM-DD)')
+    .option('--start-date <date>', 'Start date (yyyy-MM-dd)')
+    .option('--end-date <date>', 'End date (yyyy-MM-dd)')
     .option('--debug', 'Enable debug mode')
     .action(async (options: Omit<CLIOptions, 'source'>) => {
       const scraper = new PlainAnalyticsScraper();
@@ -497,8 +510,8 @@ function setupCLI(): Command {
     .command('surveys')
     .description('Extract only survey responses data')
     .option('-d, --days <number>', 'Number of days to go back', parseInt)
-    .option('--start-date <date>', 'Start date (YYYY-MM-DD)')
-    .option('--end-date <date>', 'End date (YYYY-MM-DD)')
+    .option('--start-date <date>', 'Start date (yyyy-MM-dd)')
+    .option('--end-date <date>', 'End date (yyyy-MM-dd)')
     .option('--debug', 'Enable debug mode')
     .action(async (options: Omit<CLIOptions, 'source'>) => {
       const scraper = new PlainAnalyticsScraper();
@@ -528,6 +541,45 @@ function setupCLI(): Command {
           borderColor: 'blue',
         }
       ));
+    });
+
+  // Add context management commands
+  program
+    .command('clear-context')
+    .description('Clear saved Browserbase context (force re-authentication)')
+    .action(async () => {
+      try {
+        const { ContextManager } = await import('./context-manager.js');
+        const contextManager = new ContextManager(config);
+        
+        console.log('\n🗑️  Clearing Browserbase context...');
+        await contextManager.clearContext();
+        console.log('✅ Context cleared successfully');
+        console.log('💡 Next scraper run will require manual authentication');
+      } catch (error) {
+        console.error('❌ Failed to clear context:', (error as Error).message);
+        process.exit(1);
+      }
+    });
+
+  program
+    .command('context-info')
+    .description('Show information about the current Browserbase context')
+    .action(async () => {
+      try {
+        const { ContextManager } = await import('./context-manager.js');
+        const contextManager = new ContextManager(config);
+        
+        console.log('\n📂 Browserbase Context Information:');
+        console.log('═'.repeat(50));
+        
+        const contextInfo = await contextManager.getContextInfo();
+        console.log(JSON.stringify(contextInfo, null, 2));
+        console.log('═'.repeat(50));
+      } catch (error) {
+        console.error('❌ Failed to get context info:', (error as Error).message);
+        process.exit(1);
+      }
     });
 
   // Add database test command

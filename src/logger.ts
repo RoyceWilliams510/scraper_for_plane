@@ -20,7 +20,7 @@ const consoleFormat = winston.format.combine(
 
 // Custom format for file output
 const fileFormat = winston.format.combine(
-  winston.format.timestamp({ format: 'YYYY-MM-DD HH:mm:ss' }),
+  winston.format.timestamp({ format: 'yyyy-MM-dd HH:mm:ss' }),
   winston.format.errors({ stack: true }),
   winston.format.json()
 );

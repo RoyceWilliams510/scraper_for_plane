@@ -2,6 +2,7 @@ import { Stagehand } from '@browserbasehq/stagehand';
 import { config } from './config.js';
 import logger from './logger.js';
 import { RetryUtils } from './utils.js';
+import { ContextManager } from './context-manager.js';
 import type { 
   Config, 
   StagehandConfig, 
@@ -20,9 +21,12 @@ export class PlainAuthenticator {
   private page: any | null = null;
   private isAuthenticated: boolean = false;
   private sessionId: string | null = null;
+  private contextManager: ContextManager;
+  private contextId: string = '';
 
   constructor(options: Partial<Config> = {}) {
     this.config = { ...config, ...options };
+    this.contextManager = new ContextManager(this.config);
   }
 
   /**
@@ -52,13 +56,25 @@ export class PlainAuthenticator {
    */
   async initialize(): Promise<string> {
     try {
-      logger.logStep('Initializing Stagehand with Browserbase');
+      logger.logStep('Initializing Stagehand with Browserbase and persistent context');
+      
+      // Get or create persistent context
+      this.contextId = await this.contextManager.getOrCreateContext();
       
       const stagehandConfig: any = {
         env: 'BROWSERBASE',
         apiKey: this.config.browserbase.apiKey,
         projectId: this.config.browserbase.projectId,
         headless: this.config.browser.headless,
+        // Add context configuration for persistence
+        browserbaseSessionCreateParams: {
+          browserSettings: {
+            context: {
+              id: this.contextId,
+              persist: true
+            }
+          }
+        }
       };
 
       // Add LLM configuration if available
@@ -78,10 +94,11 @@ export class PlainAuthenticator {
         logger.warn('No LLM API key configured. Stagehand may not work properly.');
       }
 
-      logger.debug('Final Stagehand config', { 
+      logger.debug('Final Stagehand config with context', { 
         env: stagehandConfig.env,
         hasApiKey: !!stagehandConfig.apiKey,
         hasProjectId: !!stagehandConfig.projectId,
+        contextId: this.contextId,
         modelName: stagehandConfig.modelName,
         hasModelClientOptions: !!stagehandConfig.modelClientOptions,
         modelClientOptionsKeys: stagehandConfig.modelClientOptions ? Object.keys(stagehandConfig.modelClientOptions) : []
@@ -99,8 +116,9 @@ export class PlainAuthenticator {
         height: this.config.browser.viewport.height,
       });
 
-      logger.logSuccess('Stagehand initialized', { 
+      logger.logSuccess('Stagehand initialized with persistent context', { 
         sessionId: this.sessionId,
+        contextId: this.contextId,
         viewport: this.config.browser.viewport,
       });
 
@@ -108,6 +126,49 @@ export class PlainAuthenticator {
     } catch (error) {
       logger.logError('Failed to initialize Stagehand', error as Error);
       throw error;
+    }
+  }
+
+  /**
+   * Check if we're already authenticated using the persistent context
+   */
+  async checkExistingAuthentication(): Promise<boolean> {
+    try {
+      if (!this.page) {
+        throw new AuthenticationError('Page not initialized');
+      }
+
+      logger.logStep('Checking for existing authentication in context');
+      
+      // Navigate directly to the analytics page to test authentication
+      const analyticsUrl = `https://app.plain.com/workspace/${this.config.plain.workspaceId}/insights/reporting/`;
+      
+      await this.page.goto(analyticsUrl, { 
+        waitUntil: 'domcontentloaded',
+        timeout: 30000,
+      });
+
+      // Wait a moment for potential redirects
+      await this.page.waitForTimeout(3000);
+      
+      const currentUrl = this.page.url();
+      logger.debug('Current URL after navigation', { url: currentUrl });
+
+      // Check if we're on the analytics page (authenticated) or redirected to login
+      if (currentUrl.includes('/insights/reporting/') && currentUrl.includes(this.config.plain.workspaceId)) {
+        logger.logSuccess('✅ Already authenticated via persistent context!');
+        this.isAuthenticated = true;
+        return true;
+      } else if (currentUrl.includes('/login') || currentUrl.includes('/auth')) {
+        logger.info('🔐 Authentication required - context has no saved session');
+        return false;
+      } else {
+        logger.debug('Unknown authentication state', { currentUrl });
+        return false;
+      }
+    } catch (error) {
+      logger.debug('Authentication check failed', { error: (error as Error).message });
+      return false;
     }
   }
 
@@ -406,62 +467,64 @@ export class PlainAuthenticator {
    * Complete authentication flow with retry logic
    */
   async authenticate(): Promise<AuthResult> {
-    try {
-      // Try automated authentication first
-      return await RetryUtils.withRetry(async () => {
-        logger.logStep('Starting authentication flow');
+    logger.logStep('Starting authentication flow with persistent context');
 
-        if (!this.stagehand) {
-          await this.initialize();
-        }
+    if (!this.stagehand) {
+      await this.initialize();
+    }
 
-        // Step 1: Navigate to login page
-        await this.navigateToLogin();
-
-        // Step 2: Perform login
-        await this.performLogin();
-
-        // Step 3: Navigate to workspace
-        await this.navigateToWorkspace();
-
-        logger.logSuccess('Authentication flow completed', {
-          sessionId: this.sessionId,
-          workspaceId: this.config.plain.workspaceId,
-        });
-
-        return {
-          success: true,
-          sessionId: this.sessionId,
-          isAuthenticated: this.isAuthenticated,
-        };
-
-      }, {
-        maxAttempts: 1, // Reduced attempts to fail faster to manual mode
-        delay: this.config.app.retryDelay,
-        onRetry: (attempt: number, maxAttempts: number, error: Error) => {
-          logger.logRetry(attempt, maxAttempts, 'authentication', error);
-        },
-      });
-    } catch (automatedError) {
-      logger.warn('🤖 Automated authentication failed, switching to manual mode', { 
-        error: (automatedError as Error).message 
+    // First, check if we're already authenticated via the persistent context
+    const alreadyAuthenticated = await this.checkExistingAuthentication();
+    
+    if (alreadyAuthenticated) {
+      logger.logSuccess('Authentication completed via persistent context', {
+        sessionId: this.sessionId,
+        contextId: this.contextId,
+        workspaceId: this.config.plain.workspaceId,
       });
       
-      // Fall back to manual authentication
-      const manualSuccess = await this.handleManualAuth();
+      return {
+        success: true,
+        sessionId: this.sessionId,
+        isAuthenticated: this.isAuthenticated,
+      };
+    }
+
+    // If not authenticated, proceed with manual authentication
+    logger.logStep('Persistent context has no saved authentication - proceeding with manual login');
+    
+    // Navigate to the target analytics page to trigger authentication
+    await this.navigateToLogin();
+
+    // Use manual authentication as the default approach
+    const manualSuccess = await this.handleManualAuth();
+    
+    if (manualSuccess) {
+      // Check if we're already in the right place, if not navigate to workspace
+      const currentUrl = this.page?.url() || '';
+      const needsNavigation = !currentUrl.includes('/workspace/') && 
+                             !currentUrl.includes('/insights/reporting/') && 
+                             !currentUrl.includes('/dashboard');
       
-      if (manualSuccess) {
-        // Navigate to workspace after manual auth
+      if (needsNavigation) {
+        logger.info('Navigating to workspace to ensure we\'re in the right location...');
         await this.navigateToWorkspace();
-        
-        return {
-          success: true,
-          sessionId: this.sessionId,
-          isAuthenticated: this.isAuthenticated,
-        };
       } else {
-        throw new AuthenticationError('Both automated and manual authentication failed');
+        logger.info('Already in the correct workspace location - skipping navigation');
       }
+      
+      logger.logSuccess('Manual authentication completed successfully', {
+        sessionId: this.sessionId,
+        workspaceId: this.config.plain.workspaceId,
+      });
+      
+      return {
+        success: true,
+        sessionId: this.sessionId,
+        isAuthenticated: this.isAuthenticated,
+      };
+    } else {
+      throw new AuthenticationError('Manual authentication failed or timed out');
     }
   }
 
@@ -574,7 +637,12 @@ export class PlainAuthenticator {
       }
 
       const currentUrl = this.page.url();
-      logger.info('🔐 Manual authentication required!');
+      
+      // Display prominent manual authentication instructions
+      logger.info('');
+      logger.info('╭─────────────────────────────────────────────────────────────╮');
+      logger.info('│                🔐 MANUAL AUTHENTICATION REQUIRED            │');
+      logger.info('╰─────────────────────────────────────────────────────────────╯');
       logger.info('');
       
       // Get the Browserbase session URLs
@@ -582,19 +650,23 @@ export class PlainAuthenticator {
         const liveViewUrl = `https://www.browserbase.com/sessions/${this.sessionId}`;
         const debugUrl = `https://www.browserbase.com/devtools/inspector.html?wss=connect.browserbase.com/debug/${this.sessionId}/devtools/page`;
 
-        logger.info('📱 Open this Browserbase Live View URL to complete authentication manually:');
+        logger.info('📱 CLICK HERE TO AUTHENTICATE:');
         logger.info(`   🔗 ${liveViewUrl}`);
         logger.info('');
-        logger.info('🔧 Or use the debug URL for advanced control:');
-        logger.info(`   🔗 ${debugUrl}`);
+        logger.info('📋 COMPLETE AUTHENTICATION STEPS:');
+        logger.info('   1️⃣  Click the Live View URL above');
+        logger.info('   2️⃣  Click "Sign in with Google" button');
+        logger.info('   3️⃣  Enter your email and click "Next"');
+        logger.info('   4️⃣  Enter your password and click "Next"');
+        logger.info('   5️⃣  Complete 2FA if prompted');
+        logger.info('   6️⃣  Wait until you reach Plain.app dashboard');
+        logger.info('   7️⃣  The scraper will automatically continue!');
         logger.info('');
-        logger.info('📋 Instructions:');
-        logger.info('   1. Open the Live View URL in your browser');
-        logger.info('   2. Complete the Google sign-in process (including 2FA if required)');
-        logger.info('   3. Wait until you reach the Plain.app dashboard/analytics page');
-        logger.info('   4. The scraper will automatically continue once authentication is complete');
+        logger.info('🔧 Advanced Debug URL (if needed):');
+        logger.info(`   ${debugUrl}`);
         logger.info('');
-        logger.info('⏱️  Waiting up to 5 minutes for you to complete authentication...');
+        logger.info('⏱️  Waiting up to 5 minutes for authentication completion...');
+        logger.info('');
       } else {
         logger.warn('No session ID available for Live View');
       }
@@ -606,15 +678,33 @@ export class PlainAuthenticator {
       let checkCount = 0;
       
       while (Date.now() - startTime < timeout) {
-        await new Promise(resolve => setTimeout(resolve, 3000)); // Check every 3 seconds
+        await new Promise(resolve => setTimeout(resolve, 7000)); // Check every 7 seconds
         checkCount++;
         
         try {
           const newUrl = this.page.url();
           
-          // Log URL changes to show progress
+          // Log URL changes to show progress with more detail
           if (newUrl !== lastUrl) {
-            logger.info(`🔄 Page navigation detected: ${newUrl.substring(0, 80)}...`);
+            let pageDescription = 'Unknown page';
+            
+            if (newUrl.includes('accounts.google.com/signin/identifier')) {
+              pageDescription = 'Google Email Entry';
+            } else if (newUrl.includes('accounts.google.com/signin/challenge/pwd')) {
+              pageDescription = 'Google Password Entry';
+            } else if (newUrl.includes('accounts.google.com/signin/challenge')) {
+              pageDescription = 'Google 2FA/Challenge';
+            } else if (newUrl.includes('accounts.google.com/signin/oauth/consent')) {
+              pageDescription = 'Google OAuth Consent';
+            } else if (newUrl.includes('auth.plain.com')) {
+              pageDescription = 'Plain.app Auth Redirect';
+            } else if (newUrl.includes('app.plain.com')) {
+              pageDescription = 'Plain.app Dashboard';
+            } else if (newUrl.includes('accounts.google.com')) {
+              pageDescription = 'Google Auth (other)';
+            }
+            
+            logger.info(`🔄 Navigation: ${pageDescription}`);
             lastUrl = newUrl;
           }
           
@@ -622,28 +712,38 @@ export class PlainAuthenticator {
           if (checkCount % 20 === 0) { // Every minute
             const elapsed = Math.round((Date.now() - startTime) / 1000);
             const remaining = Math.round((timeout - (Date.now() - startTime)) / 1000);
-            logger.info(`⏰ Still waiting... (${elapsed}s elapsed, ${remaining}s remaining)`);
+            logger.info(`⏰ Still waiting for authentication... (${elapsed}s elapsed, ${remaining}s remaining)`);
           }
           
-          // Check if we've been redirected to Plain.app successfully
-          if (newUrl.includes('/workspace/') || newUrl.includes('/dashboard') || 
-              newUrl.includes('/insights/reporting/') ||
-              (newUrl.includes('plain.com') && !newUrl.includes('/login') && !newUrl.includes('/auth'))) {
-            logger.logSuccess('✅ Manual authentication completed successfully!', { url: newUrl });
+          // Only consider authentication complete when we're actually on Plain.app (not Google)
+          // and have reached the workspace/dashboard/analytics pages
+          if (newUrl.includes('app.plain.com') && 
+              (newUrl.includes('/workspace/') || newUrl.includes('/dashboard') || 
+               newUrl.includes('/insights/reporting/'))) {
+            logger.info('');
+            logger.info('🎉 SUCCESS! Authentication completed!');
+            logger.info('✅ Now logged into Plain.app - continuing with data extraction...');
             this.isAuthenticated = true;
             return true;
           }
           
+          // Don't complete authentication if we're still on Google auth pages
+          if (newUrl.includes('accounts.google.com')) {
+            // Still in Google OAuth flow - continue waiting
+            if (checkCount % 40 === 0) { // Every 2 minutes, give a status update
+              logger.info('🔐 Still completing Google authentication - please continue with password/2FA...');
+            }
+          }
+          
           // Check for common error pages
           if (newUrl.includes('error') || newUrl.includes('denied') || newUrl.includes('blocked')) {
-            logger.warn('⚠️  Possible authentication error detected', { url: newUrl });
-            logger.info('   Please check the Live View and resolve any authentication issues');
+            logger.warn('⚠️  Authentication error detected - please check the Live View');
           }
           
         } catch (pageError) {
           // Page might be navigating, continue waiting
           if (checkCount % 30 === 0) { // Log less frequently for page errors
-            logger.debug('Page access error during manual auth (normal during navigation)', { 
+            logger.debug('Page navigation in progress...', { 
               error: (pageError as Error).message 
             });
           }
@@ -651,8 +751,9 @@ export class PlainAuthenticator {
       }
       
       // Timeout reached
-      logger.error('⏰ Manual authentication timeout reached');
-      logger.info('   Please ensure you complete the authentication process within 5 minutes');
+      logger.error('');
+      logger.error('⏰ Authentication timeout reached (5 minutes)');
+      logger.error('   Please try running the scraper again and complete authentication faster');
       throw new AuthenticationError('Manual authentication timeout - please complete authentication within 5 minutes');
       
     } catch (error) {

@@ -59,7 +59,7 @@ const ConfigSchema = z.object({
   // Date Range Configuration
   dateRange: z.object({
     defaultDays: z.number().int().positive().default(7),
-    dateFormat: z.string().default('YYYY-MM-DD'),
+    dateFormat: z.string().default('yyyy-MM-dd'),
   }),
 
   // Browser Configuration
@@ -125,7 +125,7 @@ function loadConfig(): Config {
     },
     dateRange: {
       defaultDays: parseInt(process.env.DEFAULT_DATE_RANGE_DAYS || '7', 10),
-      dateFormat: process.env.DATE_FORMAT || 'YYYY-MM-DD',
+      dateFormat: process.env.DATE_FORMAT || 'yyyy-MM-dd',
     },
     browser: {
       headless: process.env.HEADLESS !== 'false',

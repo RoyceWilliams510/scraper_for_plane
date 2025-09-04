@@ -92,12 +92,26 @@ export class PlainAnalyticsExtractor {
       this.urls = getPlainUrls(config.plain.workspaceId, dateRange);
       
       // Navigate to labels page
-      await this.page.goto(this.urls.labels, {
-        waitUntil: 'domcontentloaded',
-        timeout: 30000,
-      });
+      logger.debug('🔗 Navigating to Labels page', { url: this.urls.labels });
+      
+      try {
+        await this.page.goto(this.urls.labels, {
+          waitUntil: 'domcontentloaded',
+          timeout: 45000,
+        });
+        logger.debug('✅ Labels page navigation completed');
 
-      await this.page.waitForLoadState('networkidle', { timeout: 15000 });
+        logger.debug('⏳ Waiting for Labels page to fully load (networkidle)...');
+        await this.page.waitForLoadState('networkidle', { timeout: 45000 });
+        logger.debug('✅ Labels page fully loaded');
+      } catch (error) {
+        logger.error('❌ Labels page loading failed', { 
+          error: (error as Error).message,
+          targetUrl: this.urls.labels,
+          currentUrl: this.page.url()
+        });
+        throw error;
+      }
       
       // Take screenshot for debugging
       await this.page.screenshot({ path: 'debug-labels-page.png' });
@@ -226,12 +240,26 @@ export class PlainAnalyticsExtractor {
       this.urls = getPlainUrls(config.plain.workspaceId, dateRange);
       
       // Navigate to priorities page
-      await this.page.goto(this.urls.priorities, {
-        waitUntil: 'domcontentloaded',
-        timeout: 30000,
-      });
+      logger.debug('🔗 Navigating to Priorities page', { url: this.urls.priorities });
+      
+      try {
+        await this.page.goto(this.urls.priorities, {
+          waitUntil: 'domcontentloaded',
+          timeout: 45000,
+        });
+        logger.debug('✅ Priorities page navigation completed');
 
-      await this.page.waitForLoadState('networkidle', { timeout: 15000 });
+        logger.debug('⏳ Waiting for Priorities page to fully load (networkidle)...');
+        await this.page.waitForLoadState('networkidle', { timeout: 45000 });
+        logger.debug('✅ Priorities page fully loaded');
+      } catch (error) {
+        logger.error('❌ Priorities page loading failed', { 
+          error: (error as Error).message,
+          targetUrl: this.urls.priorities,
+          currentUrl: this.page.url()
+        });
+        throw error;
+      }
       
       // Take screenshot for debugging
       await this.page.screenshot({ path: 'debug-priorities-page.png' });
@@ -371,12 +399,26 @@ export class PlainAnalyticsExtractor {
       this.urls = getPlainUrls(config.plain.workspaceId, dateRange);
       
       // Navigate to feedback page
-      await this.page.goto(this.urls.feedback, {
-        waitUntil: 'domcontentloaded',
-        timeout: 30000,
-      });
+      logger.debug('🔗 Navigating to Feedback page', { url: this.urls.feedback });
+      
+      try {
+        await this.page.goto(this.urls.feedback, {
+          waitUntil: 'domcontentloaded',
+          timeout: 45000,
+        });
+        logger.debug('✅ Feedback page navigation completed');
 
-      await this.page.waitForLoadState('networkidle', { timeout: 15000 });
+        logger.debug('⏳ Waiting for Feedback page to fully load (networkidle)...');
+        await this.page.waitForLoadState('networkidle', { timeout: 45000 });
+        logger.debug('✅ Feedback page fully loaded');
+      } catch (error) {
+        logger.error('❌ Feedback page loading failed', { 
+          error: (error as Error).message,
+          targetUrl: this.urls.feedback,
+          currentUrl: this.page.url()
+        });
+        throw error;
+      }
       
       // Take screenshot for debugging
       await this.page.screenshot({ path: 'debug-feedback-page.png' });
@@ -493,10 +535,10 @@ export class PlainAnalyticsExtractor {
       // Navigate to thread URL
       await this.page.goto(threadUrl, {
         waitUntil: 'domcontentloaded',
-        timeout: 15000,
+        timeout: 45000,
       });
 
-      await this.page.waitForLoadState('networkidle', { timeout: 10000 });
+      await this.page.waitForLoadState('networkidle', { timeout: 30000 });
 
       // Try to extract priority using AI
       const extractConfig: any = {
@@ -568,10 +610,10 @@ export class PlainAnalyticsExtractor {
       
       await this.page.goto(this.urls.feedback, {
         waitUntil: 'domcontentloaded',
-        timeout: 15000,
+        timeout: 45000,
       });
 
-      await this.page.waitForLoadState('networkidle', { timeout: 10000 });
+      await this.page.waitForLoadState('networkidle', { timeout: 30000 });
       
     } catch (error) {
       logger.warn('Failed to navigate back to feedback page', error);
